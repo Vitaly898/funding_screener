@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Funding desk · Скринер</title><link rel="stylesheet" href="/style.css">
+</head><body>
+<header><div class="brand"><b>ƒ</b> Funding desk</div><small>PUBLIC MARKET DATA</small></header>
+<main><div class="eyebrow">PERPETUALS / ОБЗОР РЫНКА</div><h1>Скринер фандинга</h1>
+<p>Где держать short и long по одному активу. Нажми на ставку, чтобы посмотреть историю и стоимость входа.</p>
+<section class="panel"><div class="toolbar">
+<div class="segments" id="windows"></div>
+<label>Токен<input id="search" type="search" placeholder="Например, ETH"></label>
+<label>APR от, %<input id="min" type="number" placeholder="0"></label>
+<label>APR до, %<input id="max" type="number" placeholder="∞"></label>
+<label>HELD, % от<input id="held" type="number" min="0" max="100" placeholder="0"></label>
+<label>Покрытие<select id="coverage"><option value="0">Любое</option><option value=".5">≥ 50%</option><option value=".8">≥ 80%</option><option value=".95">≥ 95%</option></select></label>
+</div><div class="toolbar lower"><div id="chips"></div><label>Одна нога на<select id="pin"><option value="">Любой бирже</option></select></label>
+<label class="inline"><input type="checkbox" id="crypto"> Скрыть TradFi</label></div></section>
+<div class="summary"><span id="status" role="status">Загрузка бирж…</span><button id="refresh">Обновить</button></div>
+<div class="scroll"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
+<div id="empty"></div><button hidden id="more">Показать ещё</button>
+<details><summary>Источники и методика</summary><div id="health"></div>
+<p>HELD — процент часов всего окна, когда разница фандинга была положительной для short/long в строке. В режиме «Сейчас» HELD и покрытие считаются за 7 дней. Ноль и пропуски не добавляют положительных часов; без общей истории HELD не определён. Покрытие — доля часов с обеими ставками. Источник истории указан в карточке пары.</p>
+<p>«Сейчас» — разница текущих часовых ставок в годовых (APR). Для 4/7/30 дней рейтинг исключает 5% часов, наиболее удалённых от медианы. Средний APR учитывает все парные часы. У Bullet учтён спред на выплаты: восьмичасовые ставки делятся на 8, затем к каждой стороне применяется текущий funding spread этого рынка (в том числе в исторической оценке).</p>
+<p>Вход — (bid short − ask long) / ask long; закрытие — (bid long − ask short) / ask long. Это текущие котировки, даже в историческом режиме. Для разных валют используем средний курс к USD с Kraken. В таблице — лучшие цены без комиссий, в карточке — глубина и комиссии.</p>
+</details></main>
+<dialog id="detail"><div class="dialogtop"><div><div class="eyebrow">АНАЛИЗ СВЯЗКИ</div><h2 id="title"></h2></div><button id="close" aria-label="Закрыть">✕</button></div>
+<div id="legs"></div><h3>История фандинга</h3><div class="toolbar"><select id="chartdays" aria-label="Период графика"><option value="4">4 дня</option><option value="7">7 дней</option><option value="30">30 дней</option></select>
+<span class="legend"><i></i>Short <i></i>Long <i></i>Разница · APR</span></div>
+<div id="chart"></div><p id="provenance"></p>
+<h3>Калькулятор спреда</h3><div class="toolbar">
+<label>Объём, ед. актива<input id="size" type="number" step="any" min="0" value="1"></label>
+<label>Taker short, %<input id="sf" type="number" step=".001" min="0" value="0"></label>
+<label>Taker long, %<input id="lf" type="number" step=".001" min="0" value="0"></label>
+<button id="rebook">Обновить стаканы</button></div>
+<div id="calc"></div><p>Комиссии задаются за одно исполнение. Окупаемость — оценка при текущих ставках и неизменных стаканах. Отсчёт выплат на биржах дискретный.</p>
+</dialog><script type="module" src="/app.js"></script></body></html>

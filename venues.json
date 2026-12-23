@@ -1,0 +1,11 @@
+[
+  {"id":"lighter","name":"Lighter","driver":"lighter","host":"mainnet.zklighter.elliot.ai","quote":"USDC"},
+  {"id":"lighter-rh","name":"Lighter RH","driver":"lighter","host":"api.rh.lighter.xyz","quote":"USDG"},
+  {"id":"hyperliquid","name":"Hyperliquid","driver":"ccxt","exchange":"hyperliquid","quote":"USDC","hours":1},
+  {"id":"bybit","name":"Bybit","driver":"ccxt","exchange":"bybit","quote":"USDT"},
+  {"id":"extended","name":"Extended","driver":"extended","base":"https://api.starknet.extended.exchange/api/v1"},
+  {"id":"popdex","name":"PopDEX","driver":"popdex","base":"https://api.popdex.xyz/api/v1"},
+  {"id":"qfex","name":"QFEX","driver":"qfex","base":"https://api.qfex.com"},
+  {"id":"evedex","name":"EVEDEX","driver":"evedex","base":"https://exchange-api.evedex.com/api"},
+  {"id":"bullet","name":"Bullet","driver":"bullet","base":"https://tradingapi.bullet.xyz/fapi/v1"}
+]
