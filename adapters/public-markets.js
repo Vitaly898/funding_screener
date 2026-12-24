@@ -158,7 +158,7 @@ function evedex(get) {
   };
 }
 
-function binance(get) {
+function usdtFutures(get,defaultHours) {
   let markets, catalogAt=0;
   return {
     async snapshot() {
@@ -169,10 +169,10 @@ function binance(get) {
         for (const m of catalog.symbols) {
           if (m.status!=='TRADING' || m.quoteAsset!=='USDT' || m.marginAsset!=='USDT' ||
               !['PERPETUAL','TRADIFI_PERPETUAL'].includes(m.contractType)) continue;
-          // fundingInfo only lists contracts with adjusted funding parameters.
-          const hours=funding.has(m.symbol)?number(funding.get(m.symbol).fundingIntervalHours):8;
+          // Binance omits unadjusted contracts; Aster explicitly lists intervals.
+          const hours=funding.has(m.symbol)?number(funding.get(m.symbol).fundingIntervalHours):defaultHours;
           if (hours>0) markets.set(m.symbol,{key:m.symbol,symbol:m.baseAsset,quote:m.quoteAsset,
-            hours,tradfi:m.contractType==='TRADIFI_PERPETUAL'});
+            hours,tradfi:m.contractType==='TRADIFI_PERPETUAL' || m.symbolType===1});
         }
         catalogAt=Date.now();
       }
@@ -229,4 +229,5 @@ function bullet(get) {
   };
 }
 
-export const publicMarkets={extended,popdex,qfex,evedex,binance,bullet};
+export const publicMarkets={extended,popdex,qfex,evedex,bullet,
+  binance:get=>usdtFutures(get,8),aster:get=>usdtFutures(get)};

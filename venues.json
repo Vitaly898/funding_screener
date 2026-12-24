@@ -5,6 +5,7 @@
   {"id":"entropy","name":"Entropy","driver":"ccxt","exchange":"hyperliquid","dex":"io","quote":"USDC","hours":1,"tradfi":true,"instruments":{"PRL":{"tradfi":false}}},
   {"id":"bybit","name":"Bybit","driver":"ccxt","exchange":"bybit","quote":"USDT"},
   {"id":"binance","name":"Binance","driver":"binance","base":"https://fapi.binance.com/fapi/v1"},
+  {"id":"aster","name":"Aster","driver":"aster","base":"https://fapi.asterdex.com/fapi/v1"},
   {"id":"extended","name":"Extended","driver":"extended","base":"https://api.starknet.extended.exchange/api/v1"},
   {"id":"popdex","name":"PopDEX","driver":"popdex","base":"https://api.popdex.xyz/api/v1"},
   {"id":"qfex","name":"QFEX","driver":"qfex","base":"https://api.qfex.com"},
