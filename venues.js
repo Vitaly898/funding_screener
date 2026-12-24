@@ -68,7 +68,8 @@ function unified(config) {
   const Exchange = ccxt[config.exchange];
   if (!Exchange) throw new Error(`Неизвестный CCXT ID: ${config.exchange}`);
   const types = config.exchange==='bybit' ? ['linear'] : ['swap'];
-  const api = new Exchange({timeout:15000,enableRateLimit:true,options:{fetchMarkets:{types},...config.options}});
+  const fetchMarkets = config.dex ? {types:['hip3'],hip3:{dexes:[config.dex]}} : {types};
+  const api = new Exchange({timeout:15000,enableRateLimit:true,options:{fetchMarkets,...config.options}});
   const hasHistory = !!api.has.fetchFundingRateHistory;
   let catalogAt = 0;
   return {
@@ -77,16 +78,19 @@ function unified(config) {
         await api.loadMarkets(true);
         catalogAt = Date.now();
       }
-      const rates = await api.fetchFundingRates(undefined,config.params);
+      const params = config.dex ? {...config.params,dex:config.dex} : config.params;
+      const rates = await api.fetchFundingRates(undefined,params);
       const rows = [];
       for (const r of Object.values(rates)) {
         const m = api.markets[r.symbol];
         if (!m?.swap || m.active===false || !m.linear || m.settle!==config.quote) continue;
+        if (config.dex && (m.info.dex!==config.dex || !m.baseName?.startsWith(`${config.dex}:`))) continue;
+        const symbol = config.dex ? m.baseName.slice(config.dex.length+1) : m.base;
         const interval = Number(r.info?.fundingIntervalHour || r.interval?.match(/^(\d+)h$/)?.[1] || config.hours);
         if (!(interval>0) || !Number.isFinite(r.fundingRate)) continue;
-        rows.push({symbol:m.base,key:r.symbol,quote:config.quote,rate:r.fundingRate/interval,mark:Number(r.markPrice ?? r.info?.markPx),
+        rows.push({symbol,key:r.symbol,quote:config.quote,rate:r.fundingRate/interval,mark:Number(r.markPrice ?? r.info?.markPx),
           hours:interval,time:r.timestamp || Date.now(),bid:Number(r.info?.bid1Price),ask:Number(r.info?.ask1Price),
-          contractSize:m.contractSize || 1, tradfi:false});
+          contractSize:m.contractSize || 1, tradfi:config.tradfi ?? false});
       }
       return rows;
     },

@@ -25,6 +25,8 @@ docker compose stats --no-stream
 
 SQLite хранится в отдельном Docker-томе `funding-data` и сохраняется при пересоздании контейнера. Локальная папка `data/` не копируется в образ: при первом запуске контейнер начнёт собирать собственную историю. Просмотр логов: `docker compose logs --tail=100 screener`.
 
+**Прямая ссылка на текущий VPS.** На Mac один раз открой `Включить публичный доступ.command` двойным кликом в Finder и, если SSH запросит, введи пароль VPS. Скрипт добавит в `/opt/funding-screener/compose.override.yaml` публичный TCP-порт `18787`, пересоздаст контейнер с прежним томом истории и откроет <http://213.239.157.103:18787>. После этого ссылкой можно пользоваться с любого устройства без SSH и без входа; Mac можно выключить. Если у провайдера включён сетевой экран, он должен пропускать входящий TCP `18787`. Чтобы закрыть доступ, удали добавленный скриптом `compose.override.yaml` на VPS и выполни `docker compose up -d screener` из каталога приложения.
+
 ### Развёртывание из GitHub
 
 Рабочий процесс: локальные изменения → commit и push → merge в `main` на GitHub → запуск `deploy-funding-screener` на VPS. Основная ветка этого репозитория называется `main`.
@@ -69,5 +71,7 @@ deploy-funding-screener
 - Для нестандартного API добавь драйвер в `venues.js` по примеру Lighter. `snapshot()` возвращает массив `{key, symbol, quote, time, mark, rate, bid, ask, tradfi}`: время в миллисекундах UTC, ставка — **доля за час**, плюс означает выплату шорту. `book(market)` возвращает `{time, bids, asks}`, уровни `[цена, объём базового актива]` отсортированы от лучших. `history(market, since, end)` возвращает `[конец часа UTC в мс, доля за час]` либо метод отсутствует. `hourly()` разворачивает начисления по часам. UI и расчёт рейтинга общие.
 
 **Источники:** Bybit и Hyperliquid — CCXT 4.5.98; Lighter и Lighter RH — [публичный WebSocket `market_stats`](https://docs.lighter.xyz/api/websocket), [`fundings`](https://docs.lighter.xyz/api/funding/fundings) и стаканы. RH — отдельный рынок с залогом USDG, основной Lighter использует USDC.
+
+[Entropy](https://docs.entropy.io/about-entropy/readme) — отдельная площадка для собственных рынков HIP-3 (`io:`) на Hyperliquid. Например, `io:NVDA` сравнивается с `NVDA` других бирж; стакан и история фандинга запрашиваются именно для `io:NVDA`. Обычный ETH на Entropy Pro относится к основному рынку Hyperliquid и учитывается один раз.
 
 Extended, PopDEX, QFEX, EVEDEX и Bullet подключены через публичный REST (`adapters/public-markets.js`). У QFEX часовые бакеты со стороны API могут содержать последнее известное значение; EVEDEX публикует ставку на следующий интервал. В карточке эти источники помечены как расчётные. На Bullet 8-часовая ставка делится на 8 даже при ежечасных выплатах: funding spread уменьшает получение и увеличивает платёж. Для истории используется текущий процент funding spread контракта.
