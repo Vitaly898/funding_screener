@@ -158,6 +158,48 @@ function evedex(get) {
   };
 }
 
+function binance(get) {
+  let markets, catalogAt=0;
+  return {
+    async snapshot() {
+      if (!markets || Date.now()-catalogAt>5*60000) {
+        const [catalog,adjustments]=await Promise.all([get('exchangeInfo'),get('fundingInfo')]);
+        const funding=bySymbol(adjustments);
+        markets=new Map();
+        for (const m of catalog.symbols) {
+          if (m.status!=='TRADING' || m.quoteAsset!=='USDT' || m.marginAsset!=='USDT' ||
+              !['PERPETUAL','TRADIFI_PERPETUAL'].includes(m.contractType)) continue;
+          // fundingInfo only lists contracts with adjusted funding parameters.
+          const hours=funding.has(m.symbol)?number(funding.get(m.symbol).fundingIntervalHours):8;
+          if (hours>0) markets.set(m.symbol,{key:m.symbol,symbol:m.baseAsset,quote:m.quoteAsset,
+            hours,tradfi:m.contractType==='TRADIFI_PERPETUAL'});
+        }
+        catalogAt=Date.now();
+      }
+      const rates=await get('premiumIndex');
+      return rates.filter(r=>markets.has(r.symbol)).map(r=>{
+        const m=markets.get(r.symbol);
+        return {...m,mark:number(r.markPrice),time:number(r.time),rate:number(r.lastFundingRate)/m.hours};
+      });
+    },
+    async history(m,since,end) {
+      // The screener requests at most 30 days, under 1000 even for hourly payouts.
+      const records=await get('fundingRate',{symbol:m.key,startTime:since-24*HOUR,endTime:end,limit:1000});
+      const events=[];
+      for (let i=1;i<records.length;i++) {
+        const time=number(records[i].fundingTime);
+        const hours=Math.round((time-number(records[i-1].fundingTime))/HOUR);
+        if ([1,2,4,8].includes(hours)) events.push({end:time,hours,rate:number(records[i].fundingRate)});
+      }
+      return hourly(events).filter(([t])=>t>=since && t<=end);
+    },
+    async book(m) {
+      const b=await get('depth',{symbol:m.key,limit:100});
+      return orderBook(b.bids,b.asks,number(b.T));
+    }
+  };
+}
+
 function bullet(get) {
   let markets=new Map(),funding=new Map(),catalogAt=0;
   return {
@@ -187,4 +229,4 @@ function bullet(get) {
   };
 }
 
-export const publicMarkets={extended,popdex,qfex,evedex,bullet};
+export const publicMarkets={extended,popdex,qfex,evedex,binance,bullet};

@@ -72,6 +72,8 @@ deploy-funding-screener
 
 **Источники:** Bybit и Hyperliquid — CCXT 4.5.98; Lighter и Lighter RH — [публичный WebSocket `market_stats`](https://docs.lighter.xyz/api/websocket), [`fundings`](https://docs.lighter.xyz/api/funding/fundings) и стаканы. RH — отдельный рынок с залогом USDG, основной Lighter использует USDC.
 
+Binance — бессрочные контракты USDⓈ-M с котировкой и расчётом в USDT. Текущая ставка из `premiumIndex` делится на интервал контракта из `fundingInfo` (по умолчанию 8 часов). Для истории интервал определяется по соседним начислениям из `fundingRate`; стакан берётся из `depth`. Все запросы публичные, API-ключ не нужен.
+
 [Entropy](https://docs.entropy.io/about-entropy/readme) — отдельная площадка для собственных рынков HIP-3 (`io:`) на Hyperliquid. Например, `io:NVDA` сравнивается с `NVDA` других бирж; стакан и история фандинга запрашиваются именно для `io:NVDA`. Обычный ETH на Entropy Pro относится к основному рынку Hyperliquid и учитывается один раз.
 
 Extended, PopDEX, QFEX, EVEDEX и Bullet подключены через публичный REST (`adapters/public-markets.js`). У QFEX часовые бакеты со стороны API могут содержать последнее известное значение; EVEDEX публикует ставку на следующий интервал. В карточке эти источники помечены как расчётные. На Bullet 8-часовая ставка делится на 8 даже при ежечасных выплатах: funding spread уменьшает получение и увеличивает платёж. Для истории используется текущий процент funding spread контракта.
