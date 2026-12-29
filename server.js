@@ -2,7 +2,8 @@ import http from 'node:http';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {makeVenue,json} from './venues.js';
-import {HOUR,spread,pairHistory,legRate,comparable} from './public/metrics.js';
+import {createDivergenceScan} from './adapters/divergences.js';
+import {HOUR,WINDOW_DAYS,spread,pairHistory,legRate,comparable} from './public/metrics.js';
 
 const config = JSON.parse(readFileSync(new URL('./venues.json',import.meta.url)));
 const venues = new Map(config.map(c => [c.id,{...c,api:makeVenue(c),markets:new Map(),status:'Загрузка'}]));
@@ -201,7 +202,12 @@ async function book(m) {
 }
 loop(()=>{for(const [k,v] of bookCache) if (!fresh(v.time,60000)) bookCache.delete(k);},60000);
 
+const hyperliquid = venues.get('hyperliquid');
+const divergenceScan = createDivergenceScan(
+  () => [...hyperliquid.markets.values()].filter(m=>fresh(m.time,90000)),
+  (market,end,count) => hyperliquid.api.candles(market,end,count));
 const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],
+  '/divergences':['divergences.html','text/html'],'/divergences.js':['divergences.js','text/javascript'],
   '/style.css':['style.css','text/css'],'/metrics.js':['metrics.js','text/javascript']};
 const server=http.createServer(async (req,res)=>{
   const {pathname,searchParams:q}=new URL(req.url,'http://localhost');
@@ -215,8 +221,21 @@ const server=http.createServer(async (req,res)=>{
       const [file,type]=files[pathname],body=readFileSync(new URL(`./public/${file}`,import.meta.url));
       res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});return res.end(body);
     }
+    if (pathname==='/api/divergences' || pathname==='/api/divergence-pairs') {
+      if (!hyperliquid?.api.candles) return send(503,{error:'Hyperliquid не настроен'});
+      if (!hyperliquid.markets.size) return send(503,{error:'Ожидаем рынки Hyperliquid: '+hyperliquid.status});
+      const {detail,...universe} = await divergenceScan();
+      if (pathname==='/api/divergence-pairs') return send(200,universe);
+      const days = Number(q.get('days') ?? 7);
+      if (![7,30].includes(days)) return send(400,{error:'Период графика: 7 или 30 дней'});
+      const scan = detail(q.get('pair') ?? 'SOL/ETH',days);
+      if (!scan) return send(404,{error:'Нет полной истории для этой пары'});
+      const s = hyperliquid.markets.get(scan.short), l = hyperliquid.markets.get(scan.long);
+      const funding = fresh(s?.time,75000) && fresh(l?.time,75000) ? s.rate-l.rate : null;
+      return send(200,{...scan,funding});
+    }
     const days=Number(q.get('days')||0);
-    if (![0,4,7,30].includes(days)) return send(400,{error:'Неизвестный период'});
+    if (!WINDOW_DAYS.includes(days)) return send(400,{error:'Неизвестный период'});
     if (pathname==='/api/rows') return send(200,{pairs:rows(days),
       venues:[...venues.values()].map(v=>({id:v.id,name:v.name,markets:v.markets.size,status:v.status,historyError:v.historyError}))});
     const symbol=q.get('symbol'),s=venues.get(q.get('short'))?.markets.get(symbol),l=venues.get(q.get('long'))?.markets.get(symbol);

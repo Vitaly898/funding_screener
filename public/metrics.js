@@ -1,5 +1,6 @@
 export const HOUR = 3600000;
 export const APR = 24 * 365 * 100;
+export const WINDOW_DAYS = [0,1,4,7,30];
 
 // Configured assets are compared only inside the supported USD quote family.
 // Guard against symbol collisions and unmapped contract multipliers.

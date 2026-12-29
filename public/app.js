@@ -1,11 +1,11 @@
-import {APR,HOUR,calculate} from './metrics.js';
+import {APR,HOUR,WINDOW_DAYS,calculate} from './metrics.js';
 const $=id=>document.getElementById(id);
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(n,d=2)=>Number.isFinite(n)?n.toLocaleString('ru-RU',{maximumFractionDigits:d}):'—';
 const pct=(n,digits=3)=>Number.isFinite(n)?fmt(n*100,digits)+'%':'—';
 const apr=n=>Number.isFinite(n)?fmt(n*APR,1)+'%':'—';
 const saved=(()=>{try{return JSON.parse(localStorage.desk||'{}')||{};}catch{return {};}})();
-let days=[0,4,7,30].includes(saved.days)?saved.days:0, off=new Set(saved.off||[]),sort='rank',desc=true,limit=35;
+let days=WINDOW_DAYS.includes(saved.days)?saved.days:0, off=new Set(saved.off||[]),sort='rank',desc=true,limit=35;
 let data={pairs:[],venues:[]}, selected=null, books=null, historyId=0, bookId=0, loadId=0, renderId=0;
 const params=p=>new URLSearchParams(p);
 const name=id=>data.venues.find(v=>v.id===id)?.name||id;
@@ -22,7 +22,7 @@ function save(){
     days,off:[...off],pin:$('pin').value,crypto:$('crypto').checked});}catch{}
 }
 function controls(){
-  $('windows').innerHTML=[0,4,7,30].map(d=>`<button data-days="${d}" class="${days===d?'active':''}">${d?d+'д':'Сейчас'}</button>`).join('');
+  $('windows').innerHTML=WINDOW_DAYS.map(d=>`<button data-days="${d}" class="${days===d?'active':''}">${d?d+'д':'Сейчас'}</button>`).join('');
   $('chips').innerHTML=data.venues.map(v=>`<button data-id="${escape(v.id)}" class="${off.has(v.id)?'':'active'}">${escape(v.name)}</button>`).join('');
   const pin=$('pin').options.length>1?$('pin').value:saved.pin;
   $('pin').innerHTML='<option value="">Любой бирже</option>'+data.venues.map(v=>`<option value="${escape(v.id)}">${escape(v.name)}</option>`).join('');

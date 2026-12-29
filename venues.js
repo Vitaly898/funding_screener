@@ -90,9 +90,13 @@ function unified(config) {
         if (!(interval>0) || !Number.isFinite(r.fundingRate)) continue;
         rows.push({symbol,key:r.symbol,quote:config.quote,rate:r.fundingRate/interval,mark:Number(r.markPrice ?? r.info?.markPx),
           hours:interval,time:r.timestamp || Date.now(),bid:Number(r.info?.bid1Price),ask:Number(r.info?.ask1Price),
-          contractSize:m.contractSize || 1, tradfi:config.tradfi ?? false});
+           volume24h:Number(r.info?.dayNtlVlm), contractSize:m.contractSize || 1, tradfi:config.tradfi ?? false});
       }
       return rows;
+    },
+    candles(m,end,count,interval='1h') {
+      const duration = api.parseTimeframe(interval)*1000;
+      return api.fetchOHLCV(m.key,interval,end-count*duration,count,{until:end-1});
     },
     history:hasHistory ? async (m,since,end) => {
       // Short bounded windows fit even a 1h contract on Bybit (200/page).
