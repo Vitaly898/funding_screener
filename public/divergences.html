@@ -7,33 +7,35 @@
 <main>
 <nav class="desk-tabs" aria-label="Скринеры"><a href="/">Фандинг</a><a href="/divergences" aria-current="page">Расхождения</a></nav>
 <div class="eyebrow">HYPERLIQUID / USDC PERPETUALS</div><h1>Подбор пар на схождение</h1>
-<p>Какие пары за 30 дней несколько раз расходились минимум на 1% и возвращались к прежнему уровню за 72 часа? Вверху — пары с наибольшим числом возвратов. Нажми на пару, чтобы проверить эпизоды.</p>
+<p>Сравните последние 30 дней с предшествующими им 90 днями. Периоды не пересекаются. Вверху — пары с наибольшим числом возвратов за выбранный период.</p>
 <section class="panel toolbar" aria-label="Отбор пар">
-<label>Оборот каждой ноги от, млн $/сутки<input id="min-volume" type="number" min="0" step="0.1" value="10" placeholder="Без порога"></label>
+<label>Период сигналов<select id="period"><option value="30">Последние 30 дней</option><option value="90">Предыдущие 90 дней</option></select></label>
+<label>Медианный оборот каждой ноги, млн $/сутки от<input id="min-volume" type="number" min="1.5" step="0.1" value="1.5"></label>
 <label>Возвратов от<input id="min-returns" type="number" min="0" step="1" value="3"></label>
 <label>Доля возвратов от, %<input id="min-rate" type="number" min="0" max="100" value="60"></label>
 <label>Типичный размах от, %<input id="min-peak" type="number" min="0" step="0.5" value="1"></label>
 </section>
 <div class="summary"><span id="status" role="status">Загрузка часовых свечей…</span><button id="refresh">Обновить</button></div>
 <p id="skipped"></p>
-<div class="scroll"><table><thead><tr><th>Пара</th><th>Расхождений</th><th>Возвратов</th><th>Без возврата за 72 ч</th><th>Доля возвратов</th><th>Типичный размах</th><th>До возврата</th><th>Сейчас от нормы</th></tr></thead><tbody id="pairs"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>Пара</th><th>Оборот A / B, млн $</th><th>Расхождений</th><th>Возвратов</th><th>Без возврата за 72 ч</th><th>Доля возвратов</th><th>Типичный размах</th><th>До возврата</th><th>Сейчас от нормы</th></tr></thead><tbody id="pairs"></tbody></table></div>
 <nav id="pair-pages" aria-label="Страницы списка пар" hidden><div class="summary">
 <button id="prev-page" aria-controls="pairs">← Назад</button><span id="page-info" role="status"></span><button id="next-page" aria-controls="pairs">Вперёд →</button>
 </div></nav>
 <p id="detail-status" role="status"></p><section id="result" hidden><h2 id="pair-title"></h2><div class="pair-metrics">
-<div><small>ОТНОШЕНИЕ ЦЕН</small><strong id="ratio"></strong></div>
+<div><small>ОТНОШЕНИЕ ЦЕН СЕЙЧАС</small><strong id="ratio"></strong></div>
 <div><small>ОТ НОРМЫ</small><strong id="deviation"></strong></div>
 <div><small>Z-SCORE</small><strong id="z"></strong></div>
 <div><small>КОРРЕЛЯЦИЯ</small><strong id="corr"></strong></div>
 </div>
-<div class="panel"><div class="dialogtop"><b>Отношение цен · часовые закрытия</b><label>Период графика<select id="chart-days"><option value="7">7 дней</option><option value="30" selected>30 дней · все эпизоды</option></select></label></div>
+<div class="panel"><div class="dialogtop"><b>Выбранный период · часовые закрытия</b></div>
 <div id="ratio-chart"></div><div class="chart-key"><span>━ Цена A/B</span><span>┄ Скользящее среднее</span><span>▧ Диапазон ±2σ</span><span class="target-key">┅ Цель эпизода</span><span class="target-key">▲ Вход</span><span class="return-key">● Возврат</span><span class="timeout-key">× Выход по времени</span></div>
 <p id="chart-counts"></p></div>
 <p id="direction"></p>
-<details><summary>Все эпизоды этой пары за 30 дней</summary><div class="scroll"><table><thead><tr><th>Начало</th><th>Отстал</th><th>Размах</th><th>Исход</th></tr></thead><tbody id="episodes"></tbody></table></div></details>
+<details><summary>Эпизоды выбранного периода</summary><div class="scroll"><table><thead><tr><th>Начало</th><th>Отстал</th><th>Размах</th><th>Исход</th></tr></thead><tbody id="episodes"></tbody></table></div></details>
 </section>
 <details><summary>Как подбираются пары</summary>
-<p>Берём 50 бессрочных контрактов основного рынка Hyperliquid с наибольшим суточным оборотом в долларах на момент сканирования. Считаем все сочетания контрактов с полной часовой историей — до 1 225 пар. Дополнительный порог оборота применяется к обеим ногам. Для каждого закрытого часа берём геометрическое среднее отношения цен за предыдущие 168 часов. Начало эпизода — выход за 2σ в логарифмах и одновременно минимум на 1% от среднего. Цель фиксируем при выходе. Возврат — первое закрытие часа на цели или по другую сторону; иначе через 72 часа записываем неудачу. Эпизоды не перекрываются.</p>
+<p>Проверяем все криптоперпетуалы основного рынка Hyperliquid. Нужны 127 дней часовых свечей без пропусков у обеих ног: 7 дней прогрева и 120 дней сравнения. Фильтр ликвидности одинаков для обоих списков: медиана за последние 30 блоков по 24 часа, не менее $1,5 млн на каждую ногу. Долларовый оборот оценён из базового объёма каждой часовой свечи по средней цене (high + low + close)/3.</p>
+<p>Для нового сигнала нужны выход за 2σ по логарифму отношения и минимум 1% от геометрического среднего предыдущих 168 закрытий. Цель фиксируем. Возврат — первое часовое закрытие на цели или за ней; таймаут — 72 часа. Эпизод учитываем один раз по часу входа, даже если исход наступил в следующем периоде.</p>
 <p>«Доля возвратов» исключает ещё открытый эпизод. «Типичный размах» — медиана максимальных отклонений от зафиксированной цели в эпизодах с возвратом. «До возврата» — их медианная длительность. При равном числе возвратов выше пара с большей долей возвратов, затем с большим размахом. Расчёт по ценам закрытия торговых свечей Hyperliquid, без моделирования доходности сделки.</p>
 <p>В каждой точке графика средняя и полоса рассчитаны по предыдущим 168 закрытым часам. Горизонтальный отрезок показывает цель, зафиксированную в момент сигнала. Метки входа и выхода — часовые закрытия по правилам скринера, не исполненные ордера. Наведите на метку для времени и цены. У открытого эпизода нет выходной метки. Время — местное.</p>
 <p>Корреляция считается по 168 часовым логарифмическим доходностям двух активов. Высокая корреляция сама по себе не означает, что расхождение закроется. При неполной истории расчёт недоступен.</p>

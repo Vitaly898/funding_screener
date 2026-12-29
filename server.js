@@ -226,8 +226,8 @@ const server=http.createServer(async (req,res)=>{
       if (!hyperliquid.markets.size) return send(503,{error:'Ожидаем рынки Hyperliquid: '+hyperliquid.status});
       const {detail,...universe} = await divergenceScan();
       if (pathname==='/api/divergence-pairs') return send(200,universe);
-      const days = Number(q.get('days') ?? 7);
-      if (![7,30].includes(days)) return send(400,{error:'Период графика: 7 или 30 дней'});
+      const days = Number(q.get('days') ?? 30);
+      if (![7,30,90].includes(days)) return send(400,{error:'Период графика: последние 30 или предыдущие 90 дней'});
       const scan = detail(q.get('pair') ?? 'SOL/ETH',days);
       if (!scan) return send(404,{error:'Нет полной истории для этой пары'});
       const s = hyperliquid.markets.get(scan.short), l = hyperliquid.markets.get(scan.long);

@@ -1,22 +1,29 @@
 import {HOUR} from '../public/metrics.js';
 
 const HOURS = 7 * 24;
-const SCAN_HOURS = 30 * 24;
-const TOP_CONTRACTS = 50;
+const RECENT = 30 * 24, PRIOR = 90 * 24;
+const REQUIRED = HOURS + PRIOR + RECENT;
+export const MIN_VOLUME = 1_500_000;
 const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 // Require the same complete UTC grid for every leg. The final close is
 // the observation being scored; all earlier closes form the baseline.
-function logCloses(candles, end, count) {
+function hourlyData(candles, end, count, units) {
   const first = end - count * HOUR;
-  const closes = new Map(candles.map(row => [row[0], Number(row[4])]));
-  const logs = [];
-  for (let t = first; t < end; t += HOUR) {
-    const price = closes.get(t);
-    if (!Number.isFinite(price) || price <= 0) throw new Error('Неполная история часовых свечей');
-    logs.push(Math.log(price));
+  const logs = new Float64Array(count).fill(NaN), turnover = new Float64Array(count);
+  for (const [t,,high,low,close,volume] of candles) {
+    if (t<first || t>=end) continue;
+    const i = (t-first)/HOUR;
+    if (!Number.isInteger(i) || !Number.isNaN(logs[i])) throw new Error('Сдвиг или дубль часовой свечи');
+    const p = Number(close);
+    if (![+high,+low,p].every(v=>Number.isFinite(v)&&v>0) || volume==null ||
+        !Number.isFinite(+volume) || +volume<0) throw new Error('Нет цены или объёма свечи');
+    logs[i] = Math.log(p/units);
+    // HL candleSnapshot supplies base volume, not historical quote turnover.
+    turnover[i] = +volume * ((+high + +low + p)/3);
   }
-  return logs;
+  if (logs.includes(NaN)) throw new Error('Неполная история часовых свечей');
+  return {logs,turnover};
 }
 
 function centeredReturns(logs) {
@@ -54,10 +61,21 @@ const median = values => {
 export function excursions(spread, end) {
   const events = [];
   let active, previousSide;
+  let origin, sum, squares;
   for (let i=HOURS; i<spread.length; i++) {
+    // Rebase once a week to bound floating point drift in the rolling moments.
+    if (i%HOURS===0) {
+      origin=spread[i-HOURS]; sum=0; squares=0;
+      for (let j=i-HOURS; j<i; j++) {
+        const x=spread[j]-origin; sum+=x; squares+=x*x;
+      }
+    } else {
+      const old=spread[i-HOURS-1]-origin, added=spread[i-1]-origin;
+      sum+=added-old; squares+=added*added-old*old;
+    }
     const time = end - (spread.length-1-i)*HOUR;
-    const baseline = spread.slice(i-HOURS,i), center = mean(baseline);
-    const sigma = Math.sqrt(mean(baseline.map(value => (value-center)**2)));
+    const avg=sum/HOURS, center=origin+avg;
+    const sigma=Math.sqrt(Math.max(0,squares/HOURS-avg*avg));
     const delta = spread[i]-center;
     const signedGap = Math.expm1(delta);
     const side = Math.abs(signedGap)>=0.01 && Math.abs(delta)>=2*sigma ? Math.sign(delta) : 0;
@@ -76,52 +94,93 @@ export function excursions(spread, end) {
     }
     previousSide = side;
   }
+  return {events,...summary(events)};
+}
+
+function summary(events) {
   const returned = events.filter(event => event.status==='returned');
   const expired = events.filter(event => event.status==='timeout').length;
   const finished = returned.length+expired;
-  return {events, count:events.length, returned:returned.length, expired, open:Boolean(active),
+  return {count:events.length, returned:returned.length, expired, open:events.at(-1)?.status==='open',
     fraction:finished ? returned.length/finished : null, amplitude:median(returned.map(e=>e.peak)),
     hours:median(returned.map(e=>e.hours))};
 }
 
+export function medianVolume(turnover, end=turnover.length) {
+  const daily=[];
+  for (let i=end-RECENT;i<end;i+=24) daily.push(turnover.subarray(i,i+24).reduce((a,b)=>a+b,0));
+  return median(daily);
+}
+
+export function comparePairs(a,b) {
+  return b.returned-a.returned || (b.fraction??0)-(a.fraction??0) || (b.amplitude??0)-(a.amplitude??0)
+    || a.base.localeCompare(b.base) || a.quote.localeCompare(b.quote);
+}
+
 export function createDivergenceScan(getMarkets, getCandles) {
-  let cached, candleWindow;
+  let cached;
+  const cache = new Map();
+  async function load(market,end) {
+    const old=cache.get(market.key), units=market.units??1;
+    if (old?.end===end && old.units===units) return old;
+    const elapsed=old ? (end-old.end)/HOUR : Infinity;
+    const reuse=old?.logs && old.units===units && elapsed>0 && elapsed<old.logs.length;
+    const count=reuse ? elapsed : RECENT;
+    async function read(until,length) {
+      const bars=await getCandles(market,until,length);
+      return hourlyData(bars,until,length,units);
+    }
+    function join(left,right,drop=0) {
+      const result={};
+      for (const k of ['logs','turnover']) {
+        const keep=left[k].subarray(drop);
+        result[k]=new Float64Array(keep.length+right[k].length);
+        result[k].set(keep); result[k].set(right[k],keep.length);
+      }
+      return result;
+    }
+    let data=await read(end,count);
+    if (reuse) data=join(old,data,count);
+    // On cold start, skip the expensive 97-day prefix for illiquid markets.
+    if (data.logs.length<REQUIRED && medianVolume(data.turnover)>=MIN_VOLUME) {
+      const prefix=await read(end-data.logs.length*HOUR,REQUIRED-data.logs.length);
+      data=join(prefix,data);
+    }
+    const row={...data,end,units};
+    cache.set(market.key,row);
+    return row;
+  }
   async function scan(end) {
-    const contracts = [...getMarkets()].filter(m => !m.tradfi && Number.isFinite(m.volume24h) && m.volume24h>0)
-      .sort((a,b) => b.volume24h-a.volume24h || a.symbol.localeCompare(b.symbol)).slice(0,TOP_CONTRACTS);
-    // Keep A/B orientation stable even if the volume ranking changes.
+    const contracts = [...getMarkets()].filter(m => !m.tradfi);
+    if (!contracts.length) throw new Error('Нет свежего списка контрактов Hyperliquid');
+    const keys=new Set(contracts.map(m=>m.key));
+    for (const key of cache.keys()) if (!keys.has(key)) cache.delete(key);
     const symbols = contracts.map(m=>m.symbol).sort((a,b)=>b.localeCompare(a));
-    // On partial retries fetch only the missing markets for this hour.
-    if (candleWindow?.end!==end) candleWindow = {end, prices:new Map()};
-    const prices = candleWindow.prices;
-    const markets = new Map(), skipped = [];
-    const volumeBySymbol = Object.fromEntries(contracts.map(m=>[m.symbol,m.volume24h]));
+    const markets = new Map(), skipped = [], volumeBySymbol={};
     for (let i=0; i<contracts.length; i+=4) {
       await Promise.all(contracts.slice(i,i+4).map(async market => {
         try {
-          if (!prices.has(market.key)) {
-            const limit = HOURS+SCAN_HOURS;
-            const candles = await getCandles(market,end,limit);
-            prices.set(market.key,logCloses(candles,end,limit));
-          }
-          const adjustment = Math.log(market.units ?? 1);
-          markets.set(market.symbol,prices.get(market.key).map(price => price-adjustment));
+          const row=await load(market,end);
+          const volume=medianVolume(row.turnover);
+          if (volume<MIN_VOLUME) return;
+          volumeBySymbol[market.symbol]=volume;
+          markets.set(market.symbol,row.logs);
         } catch (error) {
           skipped.push(`${market.symbol}: ${error.message}`);
         }
       }));
     }
-    if (markets.size<2) throw new Error(skipped.join(' · ') || 'Недостаточно рынков');
-    const pairs = [], byPair = new Map();
+    const pairs = [], byPair = new Map(), cutoff=end-RECENT*HOUR;
     for (const [i,base] of symbols.entries()) for (const quote of symbols.slice(i+1)) {
       const left = markets.get(base), right = markets.get(quote);
       if (!left || !right) continue;
-      const {events,...summary} = excursions(left.map((value,j)=>value-right[j]),end);
+      const {events} = excursions(left.map((value,j)=>value-right[j]),end);
       const stats = pairStats(left.slice(-HOURS-1),right.slice(-HOURS-1),end,base,quote);
-      pairs.push({base,quote,...summary,deviation:stats.deviation,z:stats.z});
-      byPair.set(`${base}/${quote}`,{...stats,events});
+      pairs.push({base,quote,...summary(events.filter(e=>e.start>cutoff)),
+        previous:summary(events.filter(e=>e.start<=cutoff)),deviation:stats.deviation,z:stats.z});
+      byPair.set(`${base}/${quote}`,stats);
     }
-    pairs.sort((a,b)=>b.returned-a.returned || (b.fraction??0)-(a.fraction??0) || (b.amplitude??0)-(a.amplitude??0));
+    pairs.sort(comparePairs);
     // Generate the chart only for the selected pair, from the same closes used
     // to detect its episodes. Keep the 168-hour warmup out of the scan window.
     function detail(pair,days=7) {
@@ -129,15 +188,17 @@ export function createDivergenceScan(getMarkets, getCandles) {
       if (!stats) return null;
       const left = markets.get(stats.base), right = markets.get(stats.quote);
       const spread = left.map((p,i)=>p-right[i]);
-      const count = days===30 ? SCAN_HOURS : HOURS+1;
+      const previous=days===90, stop=spread.length-(previous?RECENT:0);
+      const count = previous ? PRIOR : days===30 ? RECENT : HOURS+1;
       const history = [], bands = [];
-      for (let i=spread.length-count; i<spread.length; i++) {
+      for (let i=stop-count; i<stop; i++) {
         const baseline = spread.slice(i-HOURS,i), center = mean(baseline);
         const sigma = Math.sqrt(mean(baseline.map(value=>(value-center)**2)));
         history.push([end-(spread.length-1-i)*HOUR,Math.exp(spread[i])]);
         bands.push([Math.exp(center),Math.exp(center-2*sigma),Math.exp(center+2*sigma)]);
       }
-      return {...stats,history,bands};
+      const {events}=excursions(spread,end);
+      return {...stats,history,bands,events:events.filter(e=>previous ? e.start<=cutoff : e.start>cutoff)};
     }
     return {end,pairs,detail,skipped,volumeBySymbol,markets:markets.size,total:symbols.length};
   }

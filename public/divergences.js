@@ -10,9 +10,7 @@ let universe, selected, detailVersion = 0;
 function drawChart() {
   const width = $('ratio-chart').clientWidth;
   if (!latest || width < 100) return;
-  const days = Number($('chart-days').value);
-  const count = days*24+1;
-  const history = latest.history.slice(-count), bands = latest.bands.slice(-count);
+  const history = latest.history, bands = latest.bands;
   const first = history[0][0], last = history.at(-1)[0], hour = 3600000;
   const values = history.map(point => point[1]);
   const visibleEvents = latest.events.map((e,i)=>({
@@ -55,17 +53,17 @@ function drawChart() {
     return `<g class="episode-marker" data-type="${type}" transform="translate(${point(i,price)})"><title>${title}</title><circle r="7" fill="var(--bg)"/>${shapes[type]}</g>`;
   }
   for (const e of visibleEvents) {
-    const from = (Math.max(e.start,first)-first)/hour, to = (e.finish-first)/hour;
+    const from = (Math.max(e.start,first)-first)/hour, to = (Math.min(e.finish,last)-first)/hour;
     segments += `<path d="M${x(from)},${y(e.target)} H${x(to)}" stroke="#ffd480" stroke-width="2" stroke-dasharray="4 2" fill="none"/>`;
     if (e.start>=first) markers += marker(e,e.start,'entry');
-    if (e.status!=='open') markers += marker(e,e.finish,e.status);
+    if (e.status!=='open' && e.finish<=last) markers += marker(e,e.finish,e.status);
   }
-  $('ratio-chart').innerHTML = `<svg width="100%" height="238" role="img" aria-label="Отношение цен, цели и сигналы эпизодов за ${days} дней">
+  $('ratio-chart').innerHTML = `<svg width="100%" height="238" role="img" aria-label="Отношение цен, цели и сигналы эпизодов выбранного периода">
     ${grid}<polygon points="${area}" fill="var(--blue)" opacity=".12"/>
     <polyline points="${mid}" fill="none" stroke="var(--blue)" stroke-dasharray="5 4"/>
     <polyline points="${path}" fill="none" stroke="var(--mint)" stroke-width="2"/>
     ${segments}${dates}${hits}${markers}</svg>`;
-  $('chart-counts').textContent = `В этом окне: входов ${visibleEvents.filter(e=>e.start>=first).length} · возвратов ${visibleEvents.filter(e=>e.status==='returned').length} · выходов по времени ${visibleEvents.filter(e=>e.status==='timeout').length} · ещё открыто ${visibleEvents.filter(e=>e.status==='open').length}`;
+  $('chart-counts').textContent = `Сигналы периода: ${visibleEvents.length} · возвратов ${visibleEvents.filter(e=>e.status==='returned').length} · таймаутов ${visibleEvents.filter(e=>e.status==='timeout').length} · открыто ${visibleEvents.filter(e=>e.status==='open').length}`;
 }
 
 async function showPair(pair, scroll=false) {
@@ -74,14 +72,14 @@ async function showPair(pair, scroll=false) {
   $('result').hidden = true;
   $('detail-status').textContent = `Загрузка ${pair}…`;
   try {
-    const response = await fetch('/api/divergences?days=30&pair='+encodeURIComponent(pair));
+    const response = await fetch(`/api/divergences?days=${$('period').value}&pair=`+encodeURIComponent(pair));
     const data = await response.json();
     if (version!==detailVersion) return;
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
     latest = data;
     $('detail-status').textContent = '';
     $('pair-title').textContent = pair;
-    $('ratio').textContent = format(data.history.at(-1)[1], 6);
+    $('ratio').textContent = format(data.mean*(1+data.deviation), 6);
     $('deviation').textContent = percent(data.deviation, 2);
     $('z').textContent = format(data.z, 2);
     $('corr').textContent = format(data.correlation, 2);
@@ -110,8 +108,12 @@ function renderPairs(refresh=false) {
   if (!universe) return;
   const minReturns = Number($('min-returns').value), rate = Number($('min-rate').value)/100;
   const peak = Number($('min-peak').value)/100;
-  const minVolume = Number($('min-volume').value)*1e6;
-  const rows = universe.pairs.filter(p => universe.volumeBySymbol[p.base]>=minVolume &&
+  const minVolume = Math.max(1.5,Number($('min-volume').value))*1e6;
+  const previous=$('period').value==='90';
+  const ranked=previous ? universe.pairs.map(p=>({...p,...p.previous})).sort((a,b)=>
+    b.returned-a.returned || (b.fraction??0)-(a.fraction??0) || (b.amplitude??0)-(a.amplitude??0)
+    || a.base.localeCompare(b.base) || a.quote.localeCompare(b.quote)) : universe.pairs;
+  const rows = ranked.filter(p => universe.volumeBySymbol[p.base]>=minVolume &&
     universe.volumeBySymbol[p.quote]>=minVolume && p.returned>=minReturns && (p.fraction??0)>=rate && (p.amplitude??0)>=peak);
   const pages = Math.ceil(rows.length/PAIRS_PER_PAGE);
   page = Math.max(1,Math.min(page,pages));
@@ -128,10 +130,11 @@ function renderPairs(refresh=false) {
     button.className = 'rank';
     button.onclick = () => showPair(pair,true);
     tr.insertCell().append(button);
+    tr.insertCell().textContent=[p.base,p.quote].map(s=>format(universe.volumeBySymbol[s]/1e6,2)).join(' / ');
     for (const text of [p.count,p.returned,p.expired,percent(p.fraction,0),percent(p.amplitude,2),
       p.hours==null?'—':`${p.hours} ч`,percent(p.deviation,2)]) tr.insertCell().textContent = text;
   }
-  $('status').textContent = `Топ-50 по обороту · Контракты с историей: ${universe.markets}/${universe.total} · Под фильтрами: ${rows.length} из ${universe.pairs.length} пар · Закрытие: ${new Date(universe.end).toLocaleString('ru-RU')}`;
+  $('status').textContent = `Полная история и оборот: ${universe.markets}/${universe.total} контрактов · Под фильтрами: ${rows.length} из ${universe.pairs.length} пар · Закрытие: ${new Date(universe.end).toLocaleString('ru-RU')}`;
   $('skipped').textContent = universe.skipped.length ? 'Пропущены: '+universe.skipped.join(' · ') : '';
   if (!rows.length) {
     ++detailVersion;
@@ -166,7 +169,7 @@ async function load() {
   }
 }
 new ResizeObserver(drawChart).observe($('ratio-chart'));
-$('chart-days').onchange = drawChart;
+$('period').onchange = () => { page=1; renderPairs(true); };
 $('prev-page').onclick = () => { page--; renderPairs(); };
 $('next-page').onclick = () => { page++; renderPairs(); };
 for (const id of ['min-volume','min-returns','min-rate','min-peak']) $(id).oninput = () => {

@@ -10,7 +10,7 @@ function candles({symbol}, end, limit, shock) {
     const eth = 3000 * Math.exp(Math.sin(i)*0.05);
     const logRatio = -3 + (i===limit-1 ? shock : (i%2 ? 0.01 : -0.01));
     const close = symbol==='ETH' ? eth : eth*Math.exp(logRatio);
-    return [end-(limit-i)*HOUR, 0, 0, 0, String(close)];
+    return [end-(limit-i)*HOUR, close, close, close, String(close), 150_000/close];
   });
 }
 
@@ -23,7 +23,7 @@ test('scores the last closed SOL/ETH ratio against prior hours and reuses the sc
     });
     const [universe] = await Promise.all([scan(), scan()]);
     const data = universe.detail('SOL/ETH');
-    assert.equal(requests, 3);
+    assert.equal(requests, 6);
     assert.equal(universe.pairs.length, 3);
     assert.equal(data.history.length, 169);
     assert.equal(data.history.at(-1)[0], data.end);
@@ -52,25 +52,51 @@ test('rejects a shifted or incomplete candle history instead of pairing by index
     if (market.symbol==='SOL') bars[1][0] += HOUR;
     return bars;
   });
-  await assert.rejects(scan(), /Неполная история/);
+  const result=await scan();
+  assert.equal(result.pairs.length,0);
+  assert.match(result.skipped[0],/^SOL:/);
 });
 
-test('selects the top 50 by turnover before downloading candles and does not backfill missing markets', async () => {
+test('requires 127 days on both legs, no top-50 cap, inclusive median 30-day turnover', async () => {
   const universe = markets(Array.from({length:53},(_,i)=>`Coin${i}`));
   universe.push({symbol:'TradFi',volume24h:1000,tradfi:true});
   const requested = [];
   const scan = createDivergenceScan(() => universe, (market,end,count) => {
     requested.push(market.symbol);
-    if (market.symbol==='Coin52') return [];
-    return candles(market,end,count,0);
+    assert.ok([30*24,97*24].includes(count));
+    const bars=candles(market,end,count,0).map(([time])=>[time,1,1,1,1,62500]);
+    if (market.symbol==='Coin52' && count===97*24) bars.splice(120,1); // gap in warmup
+    if (market.symbol==='Coin51') {
+      for (const b of bars) b[5]=20;
+      bars.at(-1)[5]=1e10; // one large day must not pass the median
+    }
+    return bars;
   });
   const result = await scan();
-  assert.deepEqual(requested,[...universe.slice(3,53)].reverse().map(m=>m.symbol));
-  assert.equal(result.total,50);
-  assert.equal(result.markets,49);
-  assert.equal(result.pairs.length,49*48/2);
-  assert.equal(result.volumeBySymbol.Coin3,4);
+  assert.equal(new Set(requested).size,53);
+  assert.equal(requested.filter(s=>s==='Coin51').length,1);
+  assert.equal(result.total,53);
+  assert.equal(result.markets,51);
+  assert.equal(result.pairs.length,51*50/2);
+  assert.equal(result.volumeBySymbol.Coin3,1500000);
   assert.match(result.skipped[0],/^Coin52:/);
+});
+
+test('a signal at the boundary belongs to prior 90 days even when its exit falls in recent 30', async () => {
+  const lastPrior=Math.floor(Date.now()/HOUR)*HOUR-720*HOUR;
+  const scan=createDivergenceScan(()=>markets(['SOL','ETH']), (m,end,n)=>
+    candles(m,end,n,0).map(([t])=>{
+      const price=m.symbol==='SOL' && [lastPrior,lastPrior+5*HOUR].includes(t+HOUR)?2:1;
+      return [t,price,price,price,price,100000];
+    }));
+  const u=await scan(),p=u.pairs[0],old=u.detail('SOL/ETH',90),recent=u.detail('SOL/ETH',30);
+  assert.equal(old.history.length,2160);
+  assert.equal(old.history.at(-1)[0]+HOUR,recent.history[0][0]);
+  assert.equal(p.previous.returned,1);
+  assert.equal(p.returned,1);
+  assert.equal(old.events[0].start,old.history.at(-1)[0]);
+  assert.equal(old.events[0].hours,1);
+  assert.equal(recent.events[0].start,old.events[0].start+5*HOUR);
 });
 
 test('one continuous move counts once; fixed target, timeout and pending are distinct', () => {
@@ -87,4 +113,21 @@ test('one continuous move counts once; fixed target, timeout and pending are dis
   const pending = excursions([...baseline,-0.05],1000*HOUR);
   assert.equal(pending.open,true);
   assert.equal(pending.fraction,null);
+});
+
+test('a new hour extends complete histories without dropping the earlier 90-day window', async t => {
+  const firstEnd=Math.floor(Date.now()/HOUR)*HOUR;
+  let now=firstEnd;
+  t.mock.method(Date,'now',()=>now);
+  const lengths=[];
+  const scan=createDivergenceScan(()=>markets(['SOL','ETH']), (_,end,n)=>{
+    lengths.push(n);
+    return Array.from({length:n},(_,i)=>[end-(n-i)*HOUR,1,1,1,1,62500]);
+  });
+  const first=await scan();
+  now+=HOUR;
+  const second=await scan();
+  assert.deepEqual(lengths.sort((a,b)=>a-b),[1,1,720,720,2328,2328]);
+  assert.equal(second.detail('SOL/ETH',90).history[0][0],first.detail('SOL/ETH',90).history[1][0]);
+  assert.equal(second.volumeBySymbol.SOL,1500000);
 });
