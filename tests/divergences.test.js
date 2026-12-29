@@ -1,9 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createDivergenceScan,excursions} from '../adapters/divergences.js';
+import {createDivergenceScan,excursions,tradeResults} from '../adapters/divergences.js';
 import {HOUR} from '../public/metrics.js';
 
 const markets = symbols => symbols.map((symbol,i)=>({symbol,key:`${symbol}/USDC:USDC`,volume24h:i+1}));
+
+test('model charges both executions and uses signed funding only for held hours',()=>{
+  const leg={opens:[100,100,100],logs:Array(3).fill(Math.log(100))};
+  const trade={start:HOUR,side:1,status:'returned',hours:1};
+  const paid=new Map([[2*HOUR,.001]]), zero=new Map([[2*HOUR,0]]);
+  const model=(events,a,b)=>tradeResults(events,leg,leg,a,b,3*HOUR);
+  const without=model([trade],zero,zero);
+  assert.ok(Math.abs(without.net+2.8)<.001);
+  assert.ok(Math.abs(model([trade],paid,zero).net-without.net-1/.9998)<1e-8);
+  assert.ok(Math.abs(model([trade],zero,paid).net-without.net+1/1.0002)<1e-8);
+  assert.equal(model([trade],new Map(),zero),null);
+  const pending=model([{start:2*HOUR,side:1,status:'open'}],new Map([[3*HOUR,0]]),new Map([[3*HOUR,0]]));
+  assert.equal(pending.net,0);
+  assert.equal(pending.withoutBest,null);
+  assert.ok(pending.byStart[2*HOUR]<0 && pending.marginDip<0);
+});
 
 function candles({symbol}, end, limit, shock) {
   return Array.from({length:limit}, (_, i) => {

@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const format = (n, digits) => Number.isFinite(n)
   ? n.toLocaleString('ru-RU', {maximumFractionDigits:digits}) : '—';
 const percent = (n, digits) => Number.isFinite(n) ? format(100*n, digits) + '%' : '—';
+const dollars = n => Number.isFinite(n) ? `${format(n,2)} $` : '—';
 let latest;
 const PAIRS_PER_PAGE = 20;
 let page = 1;
@@ -83,6 +84,8 @@ async function showPair(pair, scroll=false) {
     $('deviation').textContent = percent(data.deviation, 2);
     $('z').textContent = format(data.z, 2);
     $('corr').textContent = format(data.correlation, 2);
+    const r=data.results;
+    $('economics').textContent=r ? `Чистый результат: ${dollars(r.net)} · Без лучшей сделки: ${dollars(r.withoutBest)} · Худшая закрытая: ${dollars(r.worst)} · Минус внутри сделки при ×3: ${percent(r.marginDip,1)}` : 'Денежный результат недоступен: неполная история фандинга.';
     $('direction').textContent = data.long
       ? `Относительно недельной нормы отстал ${data.long}. Позиция на схождение: long ${data.long} / short ${data.short}. Текущий фандинг: ${percent(data.funding,5)} за час.`
       : 'Направление на схождение не определено.';
@@ -91,7 +94,9 @@ async function showPair(pair, scroll=false) {
     for (const e of [...data.events].reverse()) {
       const tr = $('episodes').insertRow();
       const outcome = e.status==='returned' ? `Возврат за ${e.hours} ч` : e.status==='timeout' ? 'Не вернулась за 72 ч' : 'Ещё открыт';
-      for (const text of [new Date(e.start).toLocaleString('ru-RU'),e.side>0?data.quote:data.base,percent(e.peak,2),outcome])
+      const pnl=dollars(r?.byStart[e.start]);
+      for (const text of [new Date(e.start).toLocaleString('ru-RU'),e.side>0?data.quote:data.base,percent(e.peak,2),outcome,
+        e.status==='open'&&pnl!=='—'?`${pnl} (оценка)`:pnl])
         tr.insertCell().textContent = text;
     }
     drawChart();
@@ -104,16 +109,30 @@ async function showPair(pair, scroll=false) {
   }
 }
 
+function addPairButton(tr,p) {
+  const pair=`${p.base}/${p.quote}`, button=document.createElement('button');
+  button.textContent=pair;
+  button.className='rank';
+  button.onclick=()=>{$('period').value='30';void showPair(pair,true);};
+  tr.insertCell().append(button);
+}
+
 function renderPairs(refresh=false) {
   if (!universe) return;
   const minReturns = Number($('min-returns').value), rate = Number($('min-rate').value)/100;
   const peak = Number($('min-peak').value)/100;
   const minVolume = Math.max(1.5,Number($('min-volume').value))*1e6;
-  const previous=$('period').value==='90';
-  const ranked=previous ? universe.pairs.map(p=>({...p,...p.previous})).sort((a,b)=>
-    b.returned-a.returned || (b.fraction??0)-(a.fraction??0) || (b.amplitude??0)-(a.amplitude??0)
-    || a.base.localeCompare(b.base) || a.quote.localeCompare(b.quote)) : universe.pairs;
-  const rows = ranked.filter(p => universe.volumeBySymbol[p.base]>=minVolume &&
+  const shortRate=Math.max(60,Number($('short-rate').value))/100;
+  const shortlist=universe.shortlist.filter(p=>p.fraction>=shortRate && p.previous.fraction>=shortRate);
+  $('shortlist').replaceChildren();
+  for(const p of shortlist){
+    const tr=$('shortlist').insertRow();
+    addPairButton(tr,p);
+    for(const text of [`${p.previous.returned}/${p.previous.returned+p.previous.expired}`,`${p.returned}/${p.returned+p.expired}`,
+      dollars(p.previousNet),dollars(p.net),p.open?'Открыт':'Ждём сигнала'])tr.insertCell().textContent=text;
+  }
+  $('short-status').textContent=`Прошли отбор: ${shortlist.length}.`+(universe.missingFunding?` Неполная история фандинга ещё у ${universe.missingFunding} пар.`:'');
+  const rows = universe.pairs.filter(p => universe.volumeBySymbol[p.base]>=minVolume &&
     universe.volumeBySymbol[p.quote]>=minVolume && p.returned>=minReturns && (p.fraction??0)>=rate && (p.amplitude??0)>=peak);
   const pages = Math.ceil(rows.length/PAIRS_PER_PAGE);
   page = Math.max(1,Math.min(page,pages));
@@ -124,26 +143,23 @@ function renderPairs(refresh=false) {
   $('page-info').textContent = `Страница ${page} из ${pages} · пары ${offset+1}–${Math.min(offset+PAIRS_PER_PAGE,rows.length)} из ${rows.length}`;
   $('pairs').replaceChildren();
   for (const p of rows.slice(offset,offset+PAIRS_PER_PAGE)) {
-    const pair = `${p.base}/${p.quote}`, tr = $('pairs').insertRow();
-    const button = document.createElement('button');
-    button.textContent = pair;
-    button.className = 'rank';
-    button.onclick = () => showPair(pair,true);
-    tr.insertCell().append(button);
+    const tr = $('pairs').insertRow();
+    addPairButton(tr,p);
     tr.insertCell().textContent=[p.base,p.quote].map(s=>format(universe.volumeBySymbol[s]/1e6,2)).join(' / ');
     for (const text of [p.count,p.returned,p.expired,percent(p.fraction,0),percent(p.amplitude,2),
       p.hours==null?'—':`${p.hours} ч`,percent(p.deviation,2)]) tr.insertCell().textContent = text;
   }
   $('status').textContent = `Полная история и оборот: ${universe.markets}/${universe.total} контрактов · Под фильтрами: ${rows.length} из ${universe.pairs.length} пар · Закрытие: ${new Date(universe.end).toLocaleString('ru-RU')}`;
   $('skipped').textContent = universe.skipped.length ? 'Пропущены: '+universe.skipped.join(' · ') : '';
-  if (!rows.length) {
+  if (!rows.length&&!shortlist.length) {
     ++detailVersion;
     selected = null;
     $('result').hidden = true;
     $('detail-status').textContent = 'Нет пар под выбранные условия. Можно снизить пороги.';
     return;
   }
-  if (!rows.some(p => `${p.base}/${p.quote}`===selected)) void showPair(`${rows[0].base}/${rows[0].quote}`);
+  const top=shortlist[0]??rows[0];
+  if (![...rows,...shortlist].some(p => `${p.base}/${p.quote}`===selected)) void showPair(`${top.base}/${top.quote}`);
   else if (refresh) void showPair(selected);
 }
 
@@ -161,6 +177,8 @@ async function load() {
     universe = null;
     $('pair-pages').hidden = true;
     $('pairs').replaceChildren();
+    $('shortlist').replaceChildren();
+    $('short-status').textContent='Нет данных';
     $('skipped').textContent = $('detail-status').textContent = '';
     $('result').hidden = true;
     $('status').textContent = 'Не удалось подобрать пары: '+error.message;
@@ -169,7 +187,8 @@ async function load() {
   }
 }
 new ResizeObserver(drawChart).observe($('ratio-chart'));
-$('period').onchange = () => { page=1; renderPairs(true); };
+$('period').onchange = () => { if(selected)void showPair(selected); };
+$('short-rate').oninput = () => renderPairs();
 $('prev-page').onclick = () => { page--; renderPairs(); };
 $('next-page').onclick = () => { page++; renderPairs(); };
 for (const id of ['min-volume','min-returns','min-rate','min-peak']) $(id).oninput = () => {

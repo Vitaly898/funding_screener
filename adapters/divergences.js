@@ -10,20 +10,21 @@ const mean = values => values.reduce((sum, value) => sum + value, 0) / values.le
 // the observation being scored; all earlier closes form the baseline.
 function hourlyData(candles, end, count, units) {
   const first = end - count * HOUR;
-  const logs = new Float64Array(count).fill(NaN), turnover = new Float64Array(count);
-  for (const [t,,high,low,close,volume] of candles) {
+  const logs = new Float64Array(count).fill(NaN), turnover = new Float64Array(count), opens=new Float64Array(count);
+  for (const [t,open,high,low,close,volume] of candles) {
     if (t<first || t>=end) continue;
     const i = (t-first)/HOUR;
     if (!Number.isInteger(i) || !Number.isNaN(logs[i])) throw new Error('Сдвиг или дубль часовой свечи');
     const p = Number(close);
-    if (![+high,+low,p].every(v=>Number.isFinite(v)&&v>0) || volume==null ||
+    if (![+open,+high,+low,p].every(v=>Number.isFinite(v)&&v>0) || volume==null ||
         !Number.isFinite(+volume) || +volume<0) throw new Error('Нет цены или объёма свечи');
     logs[i] = Math.log(p/units);
+    opens[i] = +open/units;
     // HL candleSnapshot supplies base volume, not historical quote turnover.
     turnover[i] = +volume * ((+high + +low + p)/3);
   }
   if (logs.includes(NaN)) throw new Error('Неполная история часовых свечей');
-  return {logs,turnover};
+  return {logs,turnover,opens};
 }
 
 function centeredReturns(logs) {
@@ -117,9 +118,63 @@ export function comparePairs(a,b) {
     || a.base.localeCompare(b.base) || a.quote.localeCompare(b.quote);
 }
 
-export function createDivergenceScan(getMarkets, getCandles) {
+// Equal $1000 legs, next candle opens, signed funding at each held close.
+// Never substitute zero for a missing funding observation.
+export function tradeResults(events,left,right,ratesA,ratesB,end) {
+  const first=end-left.logs.length*HOUR, slip=.0002, fee=.0005;
+  const results=[], byStart={};
+  let worstDip=0;
+  for(const event of events){
+    const entry=(event.start-first)/HOUR;
+    if(entry===left.logs.length)continue; // signal on the newest close
+    const exit=event.status==='open'?left.logs.length:entry+event.hours;
+    const side=event.side, a=left.opens[entry]*(1-side*slip), b=right.opens[entry]*(1+side*slip);
+    const qa=-side*1000/a, qb=side*1000/b;
+    let funding=0;
+    function net(pa,pb){
+      const xa=pa*(1+side*slip), xb=pb*(1-side*slip);
+      return qa*(xa-a)+qb*(xb-b)+funding-fee*(2000+Math.abs(qa)*xa+Math.abs(qb)*xb);
+    }
+    worstDip=Math.min(worstDip,net(left.opens[entry],right.opens[entry]));
+    for(let i=entry;i<exit;i++){
+      const time=first+(i+1)*HOUR, ra=ratesA.get(time), rb=ratesB.get(time);
+      if(!Number.isFinite(ra)||!Number.isFinite(rb))return null;
+      const pa=Math.exp(left.logs[i]),pb=Math.exp(right.logs[i]);
+      funding-=qa*pa*ra+qb*pb*rb;
+      worstDip=Math.min(worstDip,net(pa,pb));
+    }
+    if(event.status!=='open'){
+      const value=net(left.opens[exit]??Math.exp(left.logs[exit-1]),right.opens[exit]??Math.exp(right.logs[exit-1]));
+      results.push(value);
+      byStart[event.start]=value;
+      worstDip=Math.min(worstDip,value);
+    }else{
+      byStart[event.start]=net(Math.exp(left.logs[exit-1]),Math.exp(right.logs[exit-1]));
+    }
+  }
+  const net=results.reduce((a,b)=>a+b,0);
+  return {net,withoutBest:results.length?net-Math.max(...results):null,worst:results.length?Math.min(...results):null,marginDip:worstDip/(2000/3),byStart};
+}
+
+export function createDivergenceScan(getMarkets, getCandles, getFunding) {
   let cached;
   const cache = new Map();
+  const rateCache=new Map();
+  async function rates(market,end){
+    const old=rateCache.get(market.key);
+    if(old?.end===end && old.retryAt>Date.now())return old.promise;
+    const first=end-(PRIOR+RECENT)*HOUR, row={end,retryAt:Infinity};
+    row.promise=(async()=>{
+      const from=old?.complete?Math.max(first,Math.min(end-HOUR,old.end)):first;
+      const data=new Map(old?.complete?[...old.complete].filter(([t])=>t>first):[]);
+      for(const [t,r] of await getFunding(market,from,end+60000))if(t>first&&t<=end&&Number.isFinite(r))data.set(t,r);
+      if(data.size===PRIOR+RECENT)row.complete=data;
+      else row.retryAt=Date.now()+300000;
+      return data;
+    })().catch(()=>{row.retryAt=Date.now()+300000;return new Map();});
+    rateCache.set(market.key,row);
+    return row.promise;
+  }
   async function load(market,end) {
     const old=cache.get(market.key), units=market.units??1;
     if (old?.end===end && old.units===units) return old;
@@ -132,7 +187,7 @@ export function createDivergenceScan(getMarkets, getCandles) {
     }
     function join(left,right,drop=0) {
       const result={};
-      for (const k of ['logs','turnover']) {
+      for (const k of ['logs','turnover','opens']) {
         const keep=left[k].subarray(drop);
         result[k]=new Float64Array(keep.length+right[k].length);
         result[k].set(keep); result[k].set(right[k],keep.length);
@@ -155,6 +210,8 @@ export function createDivergenceScan(getMarkets, getCandles) {
     if (!contracts.length) throw new Error('Нет свежего списка контрактов Hyperliquid');
     const keys=new Set(contracts.map(m=>m.key));
     for (const key of cache.keys()) if (!keys.has(key)) cache.delete(key);
+    for (const key of rateCache.keys()) if (!keys.has(key)) rateCache.delete(key);
+    const contractsBySymbol=new Map(contracts.map(m=>[m.symbol,m]));
     const symbols = contracts.map(m=>m.symbol).sort((a,b)=>b.localeCompare(a));
     const markets = new Map(), skipped = [], volumeBySymbol={};
     for (let i=0; i<contracts.length; i+=4) {
@@ -170,14 +227,29 @@ export function createDivergenceScan(getMarkets, getCandles) {
         }
       }));
     }
-    const pairs = [], byPair = new Map(), cutoff=end-RECENT*HOUR;
+    const pairs = [], byPair = new Map(), cutoff=end-RECENT*HOUR, shortlist=[];
+    let missingFunding=0;
+    async function economics(base,quote,events){
+      if(!getFunding)return null;
+      const a=contractsBySymbol.get(base),b=contractsBySymbol.get(quote);
+      const [ra,rb]=await Promise.all([rates(a,end),rates(b,end)]);
+      return tradeResults(events,cacheRows.get(base),cacheRows.get(quote),ra,rb,end);
+    }
+    const cacheRows=new Map([...markets.keys()].map(s=>[s,cache.get(contractsBySymbol.get(s).key)]));
     for (const [i,base] of symbols.entries()) for (const quote of symbols.slice(i+1)) {
       const left = markets.get(base), right = markets.get(quote);
       if (!left || !right) continue;
       const {events} = excursions(left.map((value,j)=>value-right[j]),end);
       const stats = pairStats(left.slice(-HOURS-1),right.slice(-HOURS-1),end,base,quote);
-      pairs.push({base,quote,...summary(events.filter(e=>e.start>cutoff)),
-        previous:summary(events.filter(e=>e.start<=cutoff)),deviation:stats.deviation,z:stats.z});
+      const recent=events.filter(e=>e.start>cutoff), prior=events.filter(e=>e.start<=cutoff);
+      const row={base,quote,...summary(recent),previous:summary(prior),deviation:stats.deviation,z:stats.z};
+      pairs.push(row);
+      if(getFunding && row.returned+row.expired>=5 && row.fraction>=.6 &&
+          row.previous.returned+row.previous.expired>=12 && row.previous.fraction>=.6){
+        const month=await economics(base,quote,recent), old=await economics(base,quote,prior);
+        if(!month||!old)missingFunding++;
+        else if(month.withoutBest>0 && old.withoutBest>0)shortlist.push({...row,net:month.net,previousNet:old.net});
+      }
       byPair.set(`${base}/${quote}`,stats);
     }
     pairs.sort(comparePairs);
@@ -200,14 +272,15 @@ export function createDivergenceScan(getMarkets, getCandles) {
       const {events}=excursions(spread,end);
       return {...stats,history,bands,events:events.filter(e=>previous ? e.start<=cutoff : e.start>cutoff)};
     }
-    return {end,pairs,detail,skipped,volumeBySymbol,markets:markets.size,total:symbols.length};
+    shortlist.sort(comparePairs);
+    return {end,pairs,detail,economics,shortlist,missingFunding,skipped,volumeBySymbol,markets:markets.size,total:symbols.length};
   }
   return function load() {
     const now = Date.now(), end = Math.floor(now / HOUR) * HOUR;
     if (!cached || cached.end !== end || now >= cached.retryAt) {
       const entry = {end, retryAt:Infinity};
       entry.promise = scan(end).then(data => {
-        if (data.skipped.length) entry.retryAt = Date.now()+300000;
+        if (data.skipped.length||data.missingFunding) entry.retryAt = Date.now()+300000;
         return data;
       }).catch(error => {
         entry.retryAt = Date.now() + 15000;

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прошли отбор · Funding desk</title><link rel="stylesheet" href="preview.css">
+<script defer src="snapshot.js"></script><script defer src="month.js"></script><script defer src="preview.js"></script>
+</head><body>
+<header><div class="brand"><b>ƒ</b> Funding desk <span>/</span> <small>Скринер</small></div><div class="stamp">Прототип · исторический срез</div></header>
+<main>
+<div class="kicker">HYPERLIQUID <i></i> USDC PERPETUALS</div>
+<h1>Пары на схождение</h1>
+<p class="lead">Отбор по истории пары. Вход — только по новому часовому сигналу.</p>
+<section class="panel">
+  <div class="section-head"><div><div class="kicker muted">01 / ОТБОР</div><h2>Прошли оба периода <span id="count"></span></h2></div><small>Срез: 29 дек 2026 · 08:00 UTC</small></div>
+  <div class="filters"><span>127 дней истории</span><span>Оборот ≥ $1,5 млн / ногу</span><span>В плюс без лучшей сделки</span><label>Возвраты ≥ <input id="rate" type="number" value="60" min="60" max="100" step="1" aria-label="Минимальная доля возвратов в процентах"> %</label></div>
+  <div class="scroll"><table><thead><tr><th>Пара</th><th>Предыдущие 90д</th><th>Последние 30д</th><th>Сигнал на срезе</th><th></th></tr></thead><tbody id="pairs"></tbody></table></div>
+  <p class="note">Возвраты / завершённые эпизоды · минимум 12 за 90д и 5 за 30д. Результат закрытых сделок — после комиссий, проскальзывания и фандинга.</p>
+</section>
+<section class="panel" aria-labelledby="month-title">
+  <div class="section-head"><div><div class="kicker muted">02 / МЕСЯЧНЫЙ РЕЙТИНГ</div><h2 id="month-title">Последние 30 дней</h2></div><small>Без отбора по предыдущим 90 дням</small></div>
+  <p class="note">От 3 возвратов, доля ≥ 60%, типичный размах ≥ 1%. Нажмите на пару для разбора её сигналов.</p>
+  <div class="scroll"><table><thead><tr><th>Пара</th><th>Сигналы</th><th>Возвраты</th><th>Таймауты</th><th>Доля возвратов</th><th>До цели</th><th>Отклонение</th></tr></thead><tbody id="month-rows"></tbody></table></div>
+  <nav class="pagination" aria-label="Страницы месячного рейтинга"><span id="month-page" aria-live="polite"></span><button id="prev-page">← Назад</button><button id="next-page">Далее →</button></nav>
+</section>
+<section id="card" class="panel">
+  <div class="section-head"><div><div class="kicker muted">03 / РАЗБОР ПАРЫ</div><h2 id="name" tabindex="-1"></h2></div><div class="switch" aria-label="Период карточки"><button data-days="90">Предыдущие 90д</button><button data-days="30">Последние 30д</button></div></div>
+  <div class="metrics" id="metrics"></div>
+  <div class="chart-head"><strong>Цена A / цена B</strong><small>━ Отношение <em>┄ Недельная норма</em></small></div>
+  <svg id="chart" viewBox="0 0 760 104" role="img" aria-label="История отношения цен и его недельная норма"></svg>
+  <div id="dates" class="chart-head"></div>
+  <details><summary id="episode-title"></summary><div class="scroll"><table><thead><tr><th>Начало · UTC</th><th>Направление</th><th>Исход</th><th>Часы</th><th>Результат</th></tr></thead><tbody id="episodes"></tbody></table></div></details>
+  <footer><div><strong id="signal"></strong><p id="decision"></p></div></footer>
+</section>
+<p class="note">Модель: $1 000 на каждую ногу, комиссия 0,05% и проскальзывание 0,02% за исполнение. Просадка — от начальной маржи пары при ×3, по часовым закрытиям. Данные сохранённого среза.</p>
+</main>
+</body></html>

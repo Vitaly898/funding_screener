@@ -205,7 +205,8 @@ loop(()=>{for(const [k,v] of bookCache) if (!fresh(v.time,60000)) bookCache.dele
 const hyperliquid = venues.get('hyperliquid');
 const divergenceScan = createDivergenceScan(
   () => [...hyperliquid.markets.values()].filter(m=>fresh(m.time,90000)),
-  (market,end,count) => hyperliquid.api.candles(market,end,count));
+  (market,end,count) => hyperliquid.api.candles(market,end,count),
+  (market,from,to) => hyperliquid.api.history(market,from,to));
 const files = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],
   '/divergences':['divergences.html','text/html'],'/divergences.js':['divergences.js','text/javascript'],
   '/style.css':['style.css','text/css'],'/metrics.js':['metrics.js','text/javascript']};
@@ -224,7 +225,7 @@ const server=http.createServer(async (req,res)=>{
     if (pathname==='/api/divergences' || pathname==='/api/divergence-pairs') {
       if (!hyperliquid?.api.candles) return send(503,{error:'Hyperliquid не настроен'});
       if (!hyperliquid.markets.size) return send(503,{error:'Ожидаем рынки Hyperliquid: '+hyperliquid.status});
-      const {detail,...universe} = await divergenceScan();
+      const {detail,economics,...universe} = await divergenceScan();
       if (pathname==='/api/divergence-pairs') return send(200,universe);
       const days = Number(q.get('days') ?? 30);
       if (![7,30,90].includes(days)) return send(400,{error:'Период графика: последние 30 или предыдущие 90 дней'});
@@ -232,7 +233,7 @@ const server=http.createServer(async (req,res)=>{
       if (!scan) return send(404,{error:'Нет полной истории для этой пары'});
       const s = hyperliquid.markets.get(scan.short), l = hyperliquid.markets.get(scan.long);
       const funding = fresh(s?.time,75000) && fresh(l?.time,75000) ? s.rate-l.rate : null;
-      return send(200,{...scan,funding});
+      return send(200,{...scan,funding,results:await economics(scan.base,scan.quote,scan.events)});
     }
     const days=Number(q.get('days')||0);
     if (!WINDOW_DAYS.includes(days)) return send(400,{error:'Неизвестный период'});
